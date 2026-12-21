@@ -39,7 +39,7 @@ app/
     draft.py              【新】选人状态机（advance / start_turn / pick，事务封装）
     season.py             【新】阶段推进、投票计票、并列检测、抽签
     audit.py              【新】审计写入
-    vision.py             【新】分数异议截图识别（OpenAI 兼容 multimodal 调用；默认 `deepseek-flash`；超时/失败返回 None → 转人工）
+    vision.py             【新】分数异议截图识别（OpenAI 兼容 multimodal 调用；由 `VISION_MODEL` 指定；超时/失败返回 None → 转人工）
 frontend/src/
   main.js                 路由表扩展（前缀匹配 /period/:id 等）、轮询与服务器时钟工具
   vote.html / vote.js     【新】投票页（替代 candidates.html）
@@ -591,7 +591,7 @@ else:                                                       # 无边界并列 �
 - **schema（两条路径）**：① **新库**：`db/schema.sql` / `db/schema.postgres.sql` 的 `CREATE TABLE IF NOT EXISTS players (...)` 直接包含 6 个新列（`mmr`、`steam_friend_code`、`updated_at`、`password_hash`、`anonymized_at`、`signup_ip_hash`）与全部新表 + seed，`init_db()` 一次建好；② **已有库**：PG 跑 `db/migrations/2026-12-s1.sql`（`ALTER TABLE players ADD COLUMN IF NOT EXISTS ...` + 建新表 + seed），SQLite 跑 `scripts/migrate_s1.py`（读 `PRAGMA table_info(players)` 缺列才 `ALTER TABLE players ADD COLUMN`，建新表，`INSERT OR IGNORE` seed；SQLite 无 `ADD COLUMN IF NOT EXISTS`）。旧表保留不删。迁移测试：新库直建与旧库升级两条路径各跑一遍 `init_db()` + 冒烟查询。
 - **数据**：现有 `players` 无 MMR/Steam 好友代码，旧 `votes/candidates/grudges` 与新规则不兼容——**建议** S1 使用新 Neon 分支/新库重新开放报名（预赛季数据可导出留档）；如必须沿用旧库，则增量迁移后要求所有报名者在截止前补填 MMR/Steam/关系（未补填不得投票/上车）。
 - **Vercel**：`vercel.json` 增加新路由 rewrites（`/login`、`/vote`、`/me`、`/period`、`/period/:path*`、`/draft`、`/draft/:path*`、`/bracket`、`/standings`、`/grudges`、`/ops`）；`/candidates → /vote` 用 `redirects` 段；`functions.includeFiles` 不变（`config/tournament.yaml` + `frontend/dist/**`）。
-- **环境变量**：保留 `DATABASE_URL`、`INVITE_CODE`（可留空）、`FISH_API_KEY`、`FISH_BASE_URL`、`FISH_MODEL`、`FISH_DAILY_LIMIT`；**`FISH_PROVIDER`（默认 `deepseek`；`responses` 走 OpenAI Responses API 兼容渠道，地址/模型由 `FISH_RESPONSES_BASE_URL`、`FISH_RESPONSES_MODEL` 提供，仓库不写死）**；**新增 `OPS_PASSWORD`（≥16 位，启动校验）**、`VISION_MODEL`（默认 `deepseek-flash`）、`VISION_BASE_URL`/`VISION_API_KEY`（缺省复用 `FISH_BASE_URL`/`FISH_API_KEY`；`FISH_PROVIDER=responses` 时需显式设置 `VISION_BASE_URL`）、`VISION_DAILY_LIMIT`；废弃 `STAGE`、`SHOW_VOTES`（赛季阶段改由数据库驱动）。
+- **环境变量**：保留 `DATABASE_URL`、`INVITE_CODE`（可留空）、`FISH_API_KEY`、`FISH_BASE_URL`、`FISH_MODEL`、`FISH_DAILY_LIMIT`；`FISH_PROVIDER`（默认 `chat`，也可设为 `responses`，可用成对设置的 `FISH_RESPONSES_BASE_URL` 和 `FISH_RESPONSES_MODEL` 覆盖通用配置）。聊天配置不完整时使用本地赛规。新增 `OPS_PASSWORD`（≥16 位）和独立的 `VISION_MODEL`、`VISION_BASE_URL`、`VISION_API_KEY`，视觉配置不完整时转人工。废弃 `STAGE`、`SHOW_VOTES`（赛季阶段改由数据库驱动）。
 - **上线步骤**：Preview 分支 + Neon Preview 分支建表 → 跑全量测试（含 PG）→ 手机微信走查 → Production 建表/迁移 → 运营台初始化 S1（`seasons` 单行 `signup`；`title_defs` 已由迁移写入，可再用 `POST /api/ops/seed-titles` 复核）→ 开报名。
 - **数据清除（对齐策划书 §8 隐私与数据）**：活动结束 30 天内运营在运营台对 `players` 逐批 `anonymize`（昵称 `已删除-{id}`、清空 Steam 好友代码/微信昵称/介绍/关系，保留 id 与积分流水；写审计）；玩家要求删除时同接口即时处理；运营手册补该步骤与截止日期。
 - **运营手册（简）**：关报名（门槛：报名 ≥20 且 愿意当话事人 ≥4，不够就先别关、群里喊人）→ 公示 24h（可更正）→ 开投票 → 关投票（边界并列按 恩怨数→羁绊数→抽签 自动裁决）→ 开第 1 期 → 话事人 4/4 发车 → 宝可梦上下车 → 4/4 关车门 → 4/4 开始选人 → 16 手（超时让位）→ 自动配对公示 → 录半决赛×2/决赛 → 结算确认 → 开下一期（×4）→ `finished`。

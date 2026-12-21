@@ -1,0 +1,9 @@
+#!/bin/sh
+if test -x .venv/Scripts/python.exe; then
+    python=.venv/Scripts/python.exe
+elif test -x .venv/bin/python; then
+    python=.venv/bin/python
+else
+    python=python3
+fi
+exec "$python" scripts/check_public_config.py --pre-push "$1"
