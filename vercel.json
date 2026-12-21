@@ -1,0 +1,107 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "fastapi",
+  "buildCommand": "npm ci --prefix frontend && npm run build --prefix frontend",
+  "headers": [
+    {
+      "source": "/api/:path*",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "private, no-store"
+        }
+      ]
+    },
+    {
+      "source": "/health",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "private, no-store"
+        }
+      ]
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/signup",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/login",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/me",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/scoreboard",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/vote",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/period",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/draft",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/bracket",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/standings",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/honors",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/report/:id",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/grudges",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/ops",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/candidates",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/recommend",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/rules",
+      "destination": "/index.html"
+    }
+  ],
+  "functions": {
+    "app/main.py": {
+      "includeFiles": "{config/tournament.yaml,frontend/dist/**}",
+      "maxDuration": 60
+    }
+  },
+  "crons": [
+    {
+      "path": "/api/season",
+      "schedule": "0 19 * * *"
+    }
+  ]
+}
