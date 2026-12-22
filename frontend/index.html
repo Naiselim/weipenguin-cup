@@ -11,16 +11,7 @@
     />
     <link rel="icon" href="/src/logo.svg" />
     <title>微企鹅杯 · S1</title>
-    <script>
-      document.documentElement.classList.toggle(
-        'system-dark',
-        matchMedia('(prefers-color-scheme: dark)').matches,
-      );
-      try {
-        const t = localStorage.getItem('cup-theme');
-        if (t) document.documentElement.dataset.theme = t;
-      } catch {}
-    </script>
+    <script src="/theme.js"></script>
     <script type="module" src="/src/main.js"></script>
   </head>
   <body>

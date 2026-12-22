@@ -44,8 +44,12 @@ def seeds(ids, players):
 
 def ranking(s, players, votes, draw=False):
     counts = Counter(pid for choices in votes.values() for pid in choices)
+    eligible = {p["id"] for p in candidates(s, players)}
     links = Counter(
-        (r["kind"], pid) for r in s["relations"] for pid in (r["a"], r["b"])
+        (r["kind"], pid)
+        for r in s["relations"]
+        if r["a"] in eligible and r["b"] in eligible
+        for pid in (r["a"], r["b"])
     )
     rows = [
         {

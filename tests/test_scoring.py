@@ -71,6 +71,17 @@ class Rules(unittest.TestCase):
                 self.assertEqual(result[3]["elected_via"], code)
                 self.assertEqual(result[3]["player_id"], 6 if kind else 4)
                 self.assertEqual(sum(r["reserve"] for r in result), 2)
+        # Relations involving an excluded or retired candidate are also void
+        # for the remaining candidate when they have not yet been resolved.
+        s = {
+            "excluded": [6],
+            "retired": [4],
+            "relations": [pair(6, 1, "grudge"), pair(3, 4, "bond")],
+        }
+        rows = {row["player_id"]: row for row in ranking(s, players, votes)}
+        self.assertNotIn(6, rows)
+        self.assertNotIn(4, rows)
+        self.assertEqual((rows[1]["grudges"], rows[3]["bonds"]), (0, 0))
 
     def test_bt_fraction(self):
         p = draft()

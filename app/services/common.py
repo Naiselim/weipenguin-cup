@@ -62,7 +62,9 @@ def candidates(s, players):
     return [
         p
         for p in active(players)
-        if p["willing_captain"] and p["id"] not in s["excluded"]
+        if p["willing_captain"]
+        and p["id"] not in s["excluded"]
+        and p["id"] not in s.get("retired", ())
     ]
 
 

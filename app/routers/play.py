@@ -391,10 +391,13 @@ def settle(no: int, body: dict | None = None, cup: Cup = session):
     )
     events = list(match_events(p, cup.s["relations"]))
     events += list(mixed_events(p, cup.s["relations"], cup.ledger + events))
+    final = p["matches"][-1]
+    champion_members = members(p, final["played_at"])[final["winner_team"]]
     summary = {
         "period": no,
-        "matches": p["matches"],
-        "champion": p["matches"][-1]["winner_team"],
+        "matches": [dict(m) for m in p["matches"]],
+        "champion": final["winner_team"],
+        "champion_members": list(champion_members),
         "member_counts": [len(side) for _, _, side in games(p)],
         "events": len(events),
         "confirmed": False,
@@ -404,16 +407,36 @@ def settle(no: int, body: dict | None = None, cup: Cup = session):
     summary["confirmed"] = True
     cup.record(events)
     s = cup.s
-    p.update(
-        status="settled",
+    p.update(status="settled", settled_at=cup.now)
+    awards = honors(s["periods"], cup.ledger, p["captains"])
+    p["awards"] = awards
+    snapshot_captains = s["captains"].copy()
+    eligible = {
+        board: sorted(participants(s["periods"][:no], board)) for board in BOARDS
+    }
+    official_ledger = [dict(row) for row in cup.ledger]
+    # Freeze the exact official events, attribution inputs and derived standings.
+    # The snapshot is self-contained: ranks(ledger, board, captains, eligible)
+    # reproduces each saved board even after later periods or captain changes.
+    summary.update(
         settled_at=cup.now,
-        snapshot=summary,
-        awards=honors(s["periods"], cup.ledger, p["captains"]),
+        ledger=official_ledger,
+        captains=snapshot_captains,
+        eligible=eligible,
+        standings={
+            board: ranks(official_ledger, board, snapshot_captains, eligible[board])
+            for board in BOARDS
+        },
+        awards=awards,
     )
+    p["snapshot"] = summary
     if no == s["periods_total"]:
         finish(s, cup.now, early=False)
         s["hall"] = honors(s["periods"], cup.ledger, s["captains"], True)
-    cup.audit("settle", summary)
+    cup.audit(
+        "settle",
+        {"period": no, "champion": final["winner_team"], "events": len(events)},
+    )
     return summary
 
 
@@ -450,15 +473,18 @@ def standings(
     events = [
         e
         for e in cup.ledger
-        if e["period"] in ids or (period == "all" and e["period"] is None)
+        if e["period"] in ids or e["period"] is None or e["board"] == "mixed"
     ]
     matches = {}
     tentative = False
     for p in periods:
         if p["status"] == "drafted" and cup.s["status"] == "ongoing":
             preview = list(match_events(p, cup.s["relations"]))
-            tentative = bool(preview)
-            events += preview
+            pending_mixed = list(
+                mixed_events(p, cup.s["relations"], cup.ledger + preview)
+            )
+            tentative = bool(preview or pending_mixed)
+            events += preview + pending_mixed
         if p["status"] == "settled" or tentative:
             for m, roster, side in games(p):
                 for pid in side:
@@ -539,10 +565,18 @@ def honor_board(period: str = "all", cup: Cup = session):
             continue
         before = [e for e in cup.ledger if e["period"] is None or e["period"] < p["id"]]
         after = before + [e for e in cup.ledger if e["period"] == p["id"]]
+        champion = p["snapshot"]["champion"]
+        roster_ids = p["snapshot"].get("champion_members")
+        if roster_ids is None:
+            final = next(m for m in p["matches"] if m["stage"] == "final")
+            roster_ids = members(p, final["played_at"])[champion]
         history.append(
             {
                 "period": p["id"],
-                "champion": p["snapshot"]["champion"],
+                "champion": champion,
+                "champion_team": [
+                    public(cup.players[pid]) for pid in roster_ids
+                ],
                 "awards": named(p["awards"]),
                 "changes": with_names(
                     cup,
