@@ -16,6 +16,7 @@ from app import clock, config, db
 from app import schema as t
 from app.main import app
 from app.routers.pages import password_hash
+from app.services.scoring import BOARDS, ranks
 from app.store import digest
 
 
@@ -363,7 +364,18 @@ class CupTest(unittest.TestCase):
             self.op(f"matches/{b['id']}/result", winner_team=b["team_a"])
             self.op(f"matches/{final['id']}/result", winner_team=a["team_a"])
             self.assertFalse(self.op(path)["confirmed"])
-            self.assertEqual(self.op(path, confirm=True), self.op(path, confirm=True))
+            settled = self.op(path, confirm=True)
+            self.assertEqual(settled, self.op(path, confirm=True))
+            self.assertEqual(settled["captains"], [1, 2, 3, 4])
+            self.assertEqual(len(settled["champion_members"]), 5)
+            for board in BOARDS:
+                replayed = ranks(
+                    settled["ledger"],
+                    board,
+                    settled["captains"],
+                    settled["eligible"][board],
+                )
+                self.assertEqual(replayed, settled["standings"][board])
             self.assertEqual(
                 self.ops.post(
                     f"/api/ops/matches/{a['id']}/result", json={"status": "void"}
@@ -391,6 +403,15 @@ class CupTest(unittest.TestCase):
             self.assertIn("领头鹅", self.c.get("/api/honors").text)
         self.assertEqual(self.c.get("/api/home").json()["status"], "finished")
         self.assertTrue(self.c.get("/api/honors").json()["hall"])
+        history = self.c.get("/api/honors").json()["history"]
+        self.assertEqual([len(item["champion_team"]) for item in history], [5, 5, 5, 5])
+        # A once-per-season mixed award paid in period 1 stays visible when
+        # filtering any single period, without being counted twice.
+        for no in range(1, 5):
+            rows = self.c.get(f"/api/standings?board=total&period={no}").json()["rows"]
+            player = next(row for row in rows if row["player_id"] == 8)
+            mixed = [title for title in player["titles"] if title["code"] == "laoliu"]
+            self.assertEqual([title["count"] for title in mixed], [1])
         with db.engine().connect() as conn:
             self.assertEqual(
                 conn.scalar(
@@ -689,3 +710,30 @@ class CupTest(unittest.TestCase):
         self.op("matches/1/result", winner_team=1, played_at=self.now)
         played = {e["player_id"] for e in self.c.get("/api/reports/1").json()["events"]}
         self.assertTrue({5, 12}.isdisjoint(played))
+
+    def test_security_headers_and_write_origin(self):
+        health = self.c.get("/api/health")
+        self.assertEqual(health.headers["x-frame-options"], "DENY")
+        self.assertEqual(health.headers["x-content-type-options"], "nosniff")
+        self.assertIn("script-src 'self'", health.headers["content-security-policy"])
+        self.assertIn("frame-ancestors 'none'", health.headers["content-security-policy"])
+        invalid = [
+            {"Origin": "https://evil.invalid"},
+            {"Origin": "null"},
+            {"Origin": "http://testserver.evil.invalid"},
+            {"Sec-Fetch-Site": "cross-site"},
+            {"Sec-Fetch-Site": "same-site"},
+        ]
+        for headers in invalid:
+            with self.subTest(headers=headers):
+                response = self.c.post(
+                    "/api/invite", json={"invite": ""}, headers=headers
+                )
+                self.assertEqual(response.status_code, 403)
+                self.assertEqual(response.headers["x-frame-options"], "DENY")
+        same = self.c.post(
+            "/api/invite",
+            json={"invite": ""},
+            headers={"Sec-Fetch-Site": "same-origin"},
+        )
+        self.success(same)

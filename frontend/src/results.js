@@ -18,6 +18,7 @@ import {
   modal,
 } from './ui.js';
 import { share } from './cards.js';
+import { posterLines } from './text.js';
 const change = (x) =>
   `${boardName(x.board)} · ${x.nickname}　${signed(x.delta)}　${x.previous ? x.previous + ' → ' + x.rank : '新上榜 #' + x.rank}${x.overtook ? ' · 反超登顶' : ''}`;
 const changeList = (rows) =>
@@ -158,15 +159,11 @@ export async function honors(h) {
         )
       : empty('等待首期正式结算', '首期结束后，领头鹅、两项积分第一和冠军队员将带着荣誉进入下一期。'));
   root.querySelectorAll('[data-poster]').forEach(
-    (b) =>
-      (b.onclick = async () => {
-        const p = (await api('honors?period=' + b.dataset.poster)).history[0];
-        share('第 ' + p.period + ' 期 · ' + p.champion + ' 号队夺冠', '正式', [
-          ...p.awards.map(award),
-          '本期名次变化',
-          ...p.changes.map(change),
-        ]);
-      }),
+      (b) =>
+        (b.onclick = async () => {
+          const p = (await api('honors?period=' + b.dataset.poster)).history[0];
+          share('第 ' + p.period + ' 期 · ' + p.champion + ' 号队夺冠', '正式', posterLines(p));
+        }),
   );
 }
 export async function report() {
