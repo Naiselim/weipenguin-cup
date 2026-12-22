@@ -17,9 +17,17 @@ from app.services.scoring import (
     members,
     mixed_events,
     movement,
+    participants,
     ranks,
 )
-from app.services.tournament import attendance, draft_view, pick, teams_view
+from app.services.tournament import (
+    attendance,
+    draft_view,
+    pick,
+    queue,
+    seats,
+    teams_view,
+)
 from app.store import Cup, cup_session
 
 router = APIRouter(prefix="/api")
@@ -52,6 +60,12 @@ def period(cup: Cup = session):
     def person(pid):
         return dict(**public(cup.players[pid]), honors=badges(awards, pid))
 
+    s = cup.s
+    eligible = s["captains"] + s["reserves"]
+    pending = p["status"] == "closed" and (
+        set(seats(s, p)) != set(p["captains"])
+        or bool(set(s["captains"]).intersection(p["queue"][:16]))
+    )
     actions = dict(p["actions"], depart=p["present"])
     if p["status"] in ("closed", "drafting", "drafted", "settled"):
         actions["close"] = p["captains"]
@@ -65,15 +79,31 @@ def period(cup: Cup = session):
         "captains": [
             dict(**person(pid), present=pid in p["present"]) for pid in p["captains"]
         ],
-        "queue": [person(pid) for pid in p["queue"]],
+        "attendance": [
+            dict(
+                **person(pid),
+                present=pid in p["present"],
+                active=pid in p["captains"],
+                reserve=pid in s["reserves"],
+                frozen=pid in p["queue"] and pid in p["captains"],
+            )
+            for pid in eligible
+        ]
+        if p["status"] in ("idle", "boarding", "closed")
+        else [],
+        "needs_reopen": pending,
+        "queue": [person(pid) for pid in queue(p)],
         "roster": p["roster"],
         "last_action": p["last_action"],
-        "counts": {k: len(v) for k, v in actions.items()},
+        "counts": {
+            **{k: len(v) for k, v in actions.items()},
+            "depart": len(set(p["captains"]) & set(p["present"])),
+        },
         "actions": actions,
         "my_actions": [k for k, v in actions.items() if cup.me in v],
         "can_board": bool(
             cup.me
-            and cup.me not in p["captains"] + p["absent"]
+            and cup.me not in p["captains"] + s["captains"]
             and p["status"] == "boarding"
             and cup.s["status"] == "ongoing"
         ),
@@ -296,8 +326,8 @@ def change(no: int, body: dict, cup: Cup = session):
         )
     else:
         check(
-            kind == "less_one" and sub is None and len(current[team]) == 5,
-            "少打仅限一人且不能同时指定替补",
+            kind == "less_one" and sub is None,
+            "少打须逐人登记，不能同时指定替补",
             400,
         )
     row = {
@@ -335,7 +365,7 @@ def no_show(no: int, body: dict, cup: Cup = session):
     p["no_shows"].append(pid)
     penalty = pid in p["captains"] and p["status"] != "closed"
     if penalty:
-        cup.record([event(no, pid, "linzhentaotao", "pokemon", source="no-show")])
+        cup.record([event(no, pid, "linzhentaotao", "captain", source="no-show")])
     cup.audit(
         "no-show",
         {
@@ -402,7 +432,7 @@ def filtered(cup, period):
 
 @router.get("/standings")
 def standings(
-    board: str = "captain",
+    board: str = "total",
     period: str = "all",
     official: bool = False,
     cup: Cup = session,
@@ -432,9 +462,14 @@ def standings(
         if p["status"] == "settled" or tentative:
             for m, roster, side in games(p):
                 for pid in side:
-                    if (pid in p["captains"]) == (board == "captain"):
+                    if board == "total" or (pid in p["captains"]) == (
+                        board == "captain"
+                    ):
                         matches[pid] = matches.get(pid, 0) + 1
-    rows = with_names(cup, ranks(events, board, captains))
+    eligible = participants(periods, board)
+    if period == "all" and not official and board != "pokemon":
+        eligible.update(cup.s["captains"])
+    rows = with_names(cup, ranks(events, board, captains, eligible))
     awards = periods[-1].get("awards", latest_honors(cup)) if periods else []
     for row in rows:
         row.update(
@@ -477,13 +512,16 @@ def report(mid: int, cup: Cup = session):
     upcoming = next(
         (x for x in p["matches"] if x["id"] > mid and x["team_a"] and x["team_b"]), None
     )
+    eligible = participants(cup.s["periods"][: p["id"]], "total")
     return {
         "period": p["id"],
         "match": m,
         "status": "official" if p["status"] == "settled" else "tentative",
         "events": with_names(cup, details),
         "next_match": upcoming,
-        "changes": with_names(cup, movement(before, before + now, p["captains"])),
+        "changes": with_names(
+            cup, movement(before, before + now, p["captains"], eligible, eligible)
+        ),
     }
 
 
@@ -506,7 +544,16 @@ def honor_board(period: str = "all", cup: Cup = session):
                 "period": p["id"],
                 "champion": p["snapshot"]["champion"],
                 "awards": named(p["awards"]),
-                "changes": with_names(cup, movement(before, after, p["captains"])),
+                "changes": with_names(
+                    cup,
+                    movement(
+                        before,
+                        after,
+                        p["captains"],
+                        participants(cup.s["periods"][: p["id"] - 1], "total"),
+                        participants(cup.s["periods"][: p["id"]], "total"),
+                    ),
+                ),
             }
         )
     return {

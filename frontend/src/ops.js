@@ -197,13 +197,13 @@ export async function ops(h) {
               ...p.changes.map((c) => c.in_player_id).filter(Boolean),
             ].map((i) => [i, name(i)]),
           ) +
-            '<p>选人开始后话事人放鸽子记 −7 分，请其余 19 人喝奶茶。其他人请受影响 9 人，图个乐，自愿。</p>' +
+            '<p>选人开始后在任话事人放鸽子记话事人积分 −7 分，请其余 19 人喝奶茶。其他人请受影响 9 人，图个乐，自愿。</p>' +
             field('备注', 'note'),
           (x) => ({ ...x, player_id: +x.player_id }),
         ),
       change: () =>
         action(
-          '登记已获对手同意的方案',
+          '缺人逐位登记，先补位，补不满再协商少打',
           per + 'roster-change',
           select(
             '缺席选手',
@@ -215,6 +215,7 @@ export async function ops(h) {
               ...d.players
                 .filter(
                   (x) =>
+                    !p.absent.includes(x.player_id) &&
                     !p.roster.some((y) => y.player_id === x.player_id) &&
                     !p.changes.some((y) => y.in_player_id === x.player_id),
                 )

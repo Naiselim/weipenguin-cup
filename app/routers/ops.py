@@ -148,6 +148,8 @@ def remove(cup, pid, mode, why):
     s.setdefault("blocked", []).append(digest(player["nickname"]))
     if pid in s["reserves"]:
         s["reserves"].remove(pid)
+    if p and p["status"] in ("idle", "boarding", "closed") and pid in p["present"]:
+        p["present"].remove(pid)
     if p and p["status"] in ("boarding", "closed") and pid in p["queue"]:
         p["queue"].remove(pid)
         p["roster"] = []

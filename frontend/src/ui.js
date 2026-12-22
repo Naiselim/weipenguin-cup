@@ -19,7 +19,7 @@ export const stages = {
   settled: '已结算',
 };
 export const games = { semi_a: '半决赛 A', semi_b: '半决赛 B', final: '决赛' };
-export const boardName = (b) => (b === 'captain' ? '话事人榜' : b === 'pokemon' ? '宝可梦榜' : '');
+export const boardName = (b) => (b === 'captain' ? '话事人积分' : b === 'pokemon' ? '宝可梦积分' : b === 'total' ? '总榜' : '');
 export const kindName = {
   score: '分数异议',
   smurf: '小号或借号',

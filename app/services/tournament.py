@@ -113,7 +113,7 @@ def new_period(s):
         {
             "id": len(periods) + 1,
             "status": "idle",
-            "captains": s["captains"].copy(),
+            "captains": [],
             "present": [],
             "queue": [],
             "roster": [],
@@ -121,7 +121,6 @@ def new_period(s):
             "epoch": 0,
             "changes": [],
             "absent": [],
-            "covers": {},
             "picks": [],
             "no_shows": [],
             "matches": [],
@@ -135,8 +134,37 @@ def reset(p, status):
     p.update(status=status, epoch=p["epoch"] + 1, actions={})
 
 
+def seats(s, p):
+    """Attendance stays independent of the four seats and the frozen roster."""
+    return [pid for pid in s["captains"] + s["reserves"] if pid in p["present"]][:4]
+
+
+def queue(p):
+    # During boarding the underlying order includes frozen slots. Closing discards them.
+    return [pid for pid in p["queue"] if pid not in p["captains"]]
+
+
+def refresh_seats(cup):
+    s, p = cup.s, cup.period
+    ids = seats(s, p)
+    if p["status"] == "closed":
+        if set(ids) != set(p["captains"]):
+            p["actions"].pop("start-draft", None)
+        return
+    if set(ids) != set(p["captains"]):
+        p["captains"] = (
+            s["captains"].copy()
+            if set(ids) == set(s["captains"])
+            else seeds(ids, cup.players)
+        )
+        if p["status"] == "boarding" or len(ids) == 4:
+            reset(p, "boarding")
+    p["absent"] = [pid for pid in s["captains"] if pid not in ids]
+
+
 def freeze(cup):
     p = cup.period
+    p["queue"] = queue(p)
     p["roster"] = [
         {
             k: v
@@ -145,27 +173,6 @@ def freeze(cup):
         }
         for pid in p["captains"] + p["queue"][:16]
     ]
-
-
-def replace(cup, pid, sub):
-    p = cup.period
-    p["present"] = [i for i in p["present"] if i != pid]
-    if sub:
-        p["absent"].append(pid)
-        p["covers"][str(sub)] = p["covers"].pop(str(pid), pid)
-        p["captains"] = seeds(
-            [sub if i == pid else i for i in p["captains"]], cup.players
-        )
-        p["present"].append(sub)
-        if sub in p["queue"]:
-            p["queue"].remove(sub)
-        if p["status"] == "closed":
-            if len(p["queue"]) >= 16:
-                freeze(cup)
-            else:
-                p["roster"] = []
-                p["status"] = "boarding"
-    reset(p, p["status"])
 
 
 def withdraw(cup, pid, decline):
@@ -186,41 +193,25 @@ def withdraw(cup, pid, decline):
     s["retired"].append(pid)
     if decline:
         s["reserves"].remove(pid)
-        if p and pid in p["captains"] and p["status"] in ("boarding", "closed"):
-            sub = next((i for i in s["reserves"] if i not in p["captains"]), None)
-            if not sub:
-                # Revert to the unavailable original, who may return before the draft.
-                original = p["covers"].pop(str(pid))
-                if original not in s["captains"]:
-                    original = next(i for i in s["captains"] if i not in p["captains"])
-                p["captains"] = seeds(
-                    [i if i != pid else original for i in p["captains"]], cup.players
-                )
-                if original in p["absent"]:
-                    p["absent"].remove(original)
-                if p["status"] == "closed":
-                    freeze(cup)
-            replace(cup, pid, sub)
-        return
-    if not s["reserves"]:
+    elif not s["reserves"]:
         s["captains"].remove(pid)
         finish(s, cup.now)
         return
-    sub = s["reserves"].pop(0)
-    s["captains"] = seeds([i if i != pid else sub for i in s["captains"]], cup.players)
-    s["substitutions"].append(
-        {"out": pid, "player_id": sub, "elected_via": "substitute", "at": cup.now}
-    )
-    if p and p["status"] == "idle":
-        p["captains"] = s["captains"].copy()
-        p["present"] = [i for i in p["present"] if i != pid]
-        reset(p, "idle")
-    elif p and p["status"] in ("boarding", "closed") and pid in p["captains"]:
-        # The permanent seat changes next period. Cover the vacancy for this evening too.
-        available = next(
-            (i for i in [sub] + s["reserves"] if i not in p["captains"]), None
+    else:
+        sub = s["reserves"].pop(0)
+        s["captains"] = seeds(
+            [i if i != pid else sub for i in s["captains"]], cup.players
         )
-        replace(cup, pid, available)
+        s["substitutions"].append(
+            {"out": pid, "player_id": sub, "elected_via": "substitute", "at": cup.now}
+        )
+    # Once drafting starts the current period remains immutable.
+    if p and p["status"] in ("idle", "boarding", "closed"):
+        if pid in p["present"]:
+            p["present"].remove(pid)
+        if p["status"] != "closed":
+            p["queue"] = [i for i in p["queue"] if i not in s["captains"]]
+        refresh_seats(cup)
 
 
 def attendance(cup, action, pid):
@@ -230,7 +221,7 @@ def attendance(cup, action, pid):
     )
     state = p["status"]
     if action in ("board", "leave"):
-        check(pid not in p["captains"] + p["absent"], "话事人不占宝可梦名额", 403)
+        check(pid not in s["captains"] + p["captains"], "话事人不占宝可梦名额", 403)
         check(state == "boarding", "车门尚未打开或已经关闭")
         if action == "board":
             check(pid not in p["queue"], "你已经上车")
@@ -240,24 +231,20 @@ def attendance(cup, action, pid):
             p["queue"].remove(pid)
             p["actions"].pop("close", None)
         return
-    check(pid in p["captains"], "仅当期话事人可操作", 403)
-    if action == "depart":
-        check(pid not in s["retired"], "已退出话事人席位", 403)
-        check(pid not in p["present"], "你已发车")
-        p["present"].append(pid)
-        if state == "idle" and len(p["present"]) == 4:
-            reset(p, "boarding")
-        return
-    if action == "undepart":
-        check(pid in p["present"], "你还未发车")
-        if state == "idle":
-            p["present"].remove(pid)
+    if action in ("depart", "undepart"):
+        check(pid in s["captains"] + s["reserves"], "仅正式和候补话事人可发车", 403)
+        if action == "depart":
+            check(pid not in p["present"], "你已发车")
+            p["present"].append(pid)
         else:
-            sub = next(
-                (i for i in s["reserves"] if i not in p["captains"] + p["absent"]), None
-            )
-            replace(cup, pid, sub)
+            check(pid in p["present"], "你还未发车")
+            p["present"].remove(pid)
+            for votes in p["actions"].values():
+                if pid in votes:
+                    votes.remove(pid)
+        refresh_seats(cup)
         return
+    check(pid in p["captains"], "仅当期在任话事人可操作", 403)
     check(pid in p["present"], "请先点发车")
     rules = {
         "close": (("boarding",), 4),
@@ -270,8 +257,11 @@ def attendance(cup, action, pid):
     check(state in states)
     if action in ("close", "start-draft"):
         check(
-            len(p["present"]) == 4 and len(p["queue"]) >= 16,
-            "须凑齐 4 位话事人和 16 位宝可梦",
+            len(p["captains"]) == 4
+            and set(seats(s, p)) == set(p["captains"])
+            and len(queue(p)) >= 16
+            and not set(s["captains"]).intersection(queue(p)[:16]),
+            "须凑齐 4 位在任话事人和 16 位宝可梦，关门后换席请先重新开门",
         )
     voters = p["actions"].setdefault(action, [])
     check(pid not in voters, "已经确认过了")
@@ -283,15 +273,16 @@ def attendance(cup, action, pid):
         reset(p, "closed")
     elif action == "reopen":
         p["roster"] = []
+        p["queue"] = [i for i in p["queue"] if i not in s["captains"]]
         reset(p, "boarding")
+        refresh_seats(cup)
     elif action == "clear":
         p.update(
-            captains=s["captains"].copy(),
+            captains=[],
             queue=[],
             present=[],
             roster=[],
             absent=[],
-            covers={},
             no_shows=[],
         )
         reset(p, "idle")
@@ -368,10 +359,21 @@ def advance(cup):
     p = cup.period
     i = len(p["picks"])
     elapsed = (cup.now - p["deadline"] + TURN - 1) // TURN
-    if i == 15:
+    if elapsed <= 0:
+        return
+    if len(set(p["order"][i:])) == 1:
+        at = p["deadline"]
         remaining = set(p["queue"][:16]) - {x["player_id"] for x in p["picks"]}
-        pick(cup, remaining.pop(), p["deadline"], True)
-        cup.audit("draft/auto", {"period": p["id"], "pick": 16}, actor="clock")
+        scores = {x["player_id"]: x["sp"] for x in p["roster"]}
+        for pid in sorted(
+            remaining, key=lambda pid: (-scores[pid], cup.players[pid]["nickname"], pid)
+        ):
+            pick(cup, pid, at, True)
+        cup.audit(
+            "draft/auto",
+            {"period": p["id"], "pick": i + 1, "count": len(remaining)},
+            actor="clock",
+        )
         return
     # Repeated swaps can revisit a prior permutation. Fast-forward full cycles after a long idle.
     seen = {}
@@ -385,9 +387,7 @@ def advance(cup):
                 break
             seen.clear()
         seen[key] = left
-        j = next((j for j in range(i + 1, 16) if order[j] != order[i]), None)
-        if j is None:
-            break
+        j = next(j for j in range(i + 1, 16) if order[j] != order[i])
         order[i], order[j] = order[j], order[i]
         left -= 1
     p["version"] += elapsed

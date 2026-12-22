@@ -61,7 +61,7 @@ function home(h) {
     ['/period', '上车', 'flag', '发车、排队、锁定当晚名单'],
     ['/draft', '选人', 'schedule', '四轮蛇形选人，每手 60 秒'],
     ['/bracket', '对阵', 'playoff', '查看分队、配对和单局战报'],
-    ['/standings', '双榜', 'done', '分榜积分、称号与战绩卡'],
+    ['/standings', '总榜', 'done', '两项积分、称号与战绩卡'],
     ['/grudges', '恩怨板', 'flag', '查看已成立的关系和交手记录'],
     ['/honors', '名人堂', 'done', '当期荣誉和赛季纪录'],
   ];
@@ -82,7 +82,7 @@ function home(h) {
         : link('/signup', '立即报名 ' + icon('arrow'), true)
       : link(
           entries[i][0],
-          ['', '查看公示', '话事人投票', '本期上车', '进入选人', '查看对阵', '查看双榜'][i],
+          ['', '查看公示', '话事人投票', '本期上车', '进入选人', '查看对阵', '查看总榜'][i],
           true,
         );
   const secondary = registered

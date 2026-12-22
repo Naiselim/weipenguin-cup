@@ -161,7 +161,7 @@ export function period(h) {
     const p = await api('period');
     root.innerHTML = head(
       p.id ? '第 ' + p.id + ' 期 · ' + stages[p.status] : '本期出勤',
-      '四位话事人全部发车后可上车。前 16 人入选，有人下车时按排队顺序补位。',
+      '正式和候补都能发车。正式优先，候补按第 5、第 6 名补位。满 4 席发车，前 16 人上车。',
       link('/draft', '前往选人'),
     );
     if (!p.id) {
@@ -169,7 +169,9 @@ export function period(h) {
       return;
     }
     const id = h.current_player?.id;
+    const attendee = p.attendance.find((x) => x.player_id === id);
     const cap = p.captains.find((x) => x.player_id === id);
+    const cards = p.attendance.length ? p.attendance : p.captains;
     const index = p.queue.findIndex((x) => x.player_id === id);
     const done = ['drafting', 'drafted', 'settled'].includes(p.status);
     const act = (key, label, needed, disabled = false) =>
@@ -180,22 +182,24 @@ export function period(h) {
       );
     let actions = '';
     if (!done && p.writable) {
-      if (cap) {
-        actions += cap.present ? act('undepart', '取消来') : act('depart', '发车', 4);
+      if (attendee)
+        actions += attendee.present ? act('undepart', '取消来') : act('depart', '发车', 4);
+      if (cap?.present) {
         if (p.status === 'boarding')
           actions += act('close', '关车门', 4, p.queue.length < 16 || p.counts.depart < 4);
         if (p.status === 'closed')
           actions +=
-            act('start-draft', '开始选人', 4, p.counts.depart < 4) + act('reopen', '重新开门', 3);
+            act('start-draft', '开始选人', 4, p.needs_reopen || p.counts.depart < 4) + act('reopen', '重新开门', 3);
         if (p.status !== 'idle') actions += act('clear', '清车', 2);
       } else if (p.can_board)
-        actions = index < 0 ? act('board', '上车') : act('leave', index < 16 ? '下车' : '退出排队');
+        actions += index < 0 ? act('board', '上车') : act('leave', index < 16 ? '下车' : '退出排队');
       else if (!id) actions = link('/login', '选手登录', true);
     }
     root.innerHTML += `<div class="section-head"><h2>话事人 · ${p.counts.depart}/4 到齐</h2></div>
- <div class="team-grid">${list(p.captains, (c) => `<div class="panel compact">${person(c)}<b class="${c.present ? 'score' : ''}">${c.present ? '已发车' : '未发车'}</b></div>`)}</div>
+ <div class="team-grid">${list(cards, (c) => `<div class="panel compact">${person(c)}<b class="${c.present ? 'score' : ''}">${done ? '当期话事人' : (c.reserve ? '候补' : '正式') + ' · ' + (c.active ? (c.present ? '在任' : '已取消来') : c.present ? '已到场' : '未发车')}${c.frozen ? ' · 车位冻结' : ''}</b></div>`)}</div>
+ ${p.needs_reopen ? '<div class="notice">出勤已变更。原名单仍锁定，需原在任话事人 3 票重新开门，重排后再关门。</div>' : ''}
  <div class="actions">${actions}</div>
- <p class="hint">${cap ? '发车后取消来，候补将按顺位顶班。选人开始后不能取消。' : ''} 关门后名单锁定。选人前可 3 票重开、2 票清车。</p>
+ <p class="hint">${done ? '选人开始后名单已锁定。' : '候补顶班时原车位冻结，关门前被挤出就恢复原位，顶班到关门则车位作废。选人前可 3 票重开、2 票清车。'}</p>
  <div class="section-head block-title"><h2>车上 · ${Math.min(16, p.queue.length)}/16</h2><b>${index >= 0 ? (index < 16 ? '你已上车' : '你在排队，第 ' + (index - 15) + ' 位') : ''}</b></div>
  ${p.queue.length ? list([p.queue.slice(0, 16), p.queue.slice(16)], (people, i) => (people.length ? `${i ? '<h2 class="block-title">排队中</h2>' : ''}<div class="grid">${list(people, (x, j) => `<div class="panel compact">${person(x, '<b>#' + (j + 1 + i * 16) + '</b>')}</div>`)}</div>` : '')) : empty('还没有选手上车')}`;
     root.querySelectorAll('[data-act]').forEach(
@@ -266,7 +270,7 @@ export function draft() {
     root.innerHTML =
       head(
         '第 ' + v.period + ' 期 · 蛇形选人',
-        '每手 60 秒，另留 1.5 秒网络宽限。超时与后面最近的另一位换顺位，最后一张超时自动归队。',
+        '每手 60 秒，另留 1.5 秒网络宽限。超时与后面最近的另一位换顺位，剩余全是同一人的手时，超时后按 SP 降序、同分按昵称连续自动归队，不扣分。',
         link('/bracket', '查看对阵', !running),
       ) +
       `<div class="lineup">${list(v.order, (team, i) => `<span class="${v.pick_no === i + 1 ? 'active' : i + 1 < v.pick_no || v.status === 'done' ? 'past' : ''}">${team}</span>`)}</div>

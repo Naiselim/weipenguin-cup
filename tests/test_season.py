@@ -276,12 +276,25 @@ class CupTest(unittest.TestCase):
         self.all_act("depart")
         for i in range(5, 22):
             self.act(i, "board")
-        self.all_act("close")
-        r = self.act(1, "undepart")
+        closed = self.all_act("close")
+        self.act(1, "undepart")
+        r = self.act(5, "depart")
+        self.assertEqual(r["roster"], closed["roster"])
+        self.assertTrue(r["needs_reopen"])
+        self.assertEqual(
+            self.people[2].post("/api/period/start-draft").status_code, 409
+        )
+        self.assertEqual(self.people[5].post("/api/period/reopen").status_code, 403)
+        r = self.all_act("reopen", (2, 3, 4))
+        self.assertEqual(r["status"], "boarding")
         self.assertEqual([p["player_id"] for p in r["captains"]], [2, 3, 4, 5])
         self.assertEqual(r["queue"][15]["player_id"], 21)
-        self.assertEqual(self.people[1].post("/api/period/depart").status_code, 403)
-        self.assertEqual(self.all_act("reopen", (2, 3, 4))["status"], "boarding")
+        self.assertEqual(self.people[1].post("/api/period/board").status_code, 403)
+        self.act(2, "close")
+        r = self.act(1, "depart")
+        self.assertEqual(r["queue"][0]["player_id"], 5)
+        self.assertEqual(r["queue"][16]["player_id"], 21)
+        self.assertNotIn("close", r["actions"])
         cleared = self.all_act("clear", (2, 4))
         self.assertEqual(cleared["queue"], [])
         self.assertEqual(cleared["status"], "idle")
@@ -362,8 +375,20 @@ class CupTest(unittest.TestCase):
                 self.c.get("/api/standings?period=" + str(no)).json()["rows"][0][
                     "total"
                 ],
-                12,
+                20,
             )
+            total = self.c.get("/api/standings").json()
+            self.assertEqual(total["board"], "total")
+            self.assertTrue(
+                all(r["total"] == sum(r["tracks"].values()) for r in total["rows"])
+            )
+            self.assertTrue(
+                all(
+                    r["board"] == "total"
+                    for r in self.c.get(f"/api/reports/{a['id']}").json()["changes"]
+                )
+            )
+            self.assertIn("领头鹅", self.c.get("/api/honors").text)
         self.assertEqual(self.c.get("/api/home").json()["status"], "finished")
         self.assertTrue(self.c.get("/api/honors").json()["hall"])
         with db.engine().connect() as conn:
@@ -449,7 +474,14 @@ class CupTest(unittest.TestCase):
             r["player_id"]: r["total"]
             for r in self.c.get("/api/standings?board=pokemon").json()["rows"]
         }
-        self.assertEqual((totals[1], totals[12], totals[21]), (-7, 4, 9))
+        self.assertNotIn(1, totals)
+        self.assertEqual((totals[12], totals[21]), (5, 10))
+        captain = next(
+            r
+            for r in self.c.get("/api/standings?board=captain").json()["rows"]
+            if r["player_id"] == 1
+        )
+        self.assertEqual(captain["total"], 5)
 
     def test_private_image_validation_and_manual_fallback(self):
         self.seed()
@@ -595,3 +627,65 @@ class CupTest(unittest.TestCase):
         self.success(self.c.post("/api/ops/logout-all"))
         self.assertEqual(self.ops.get("/api/ops/state").status_code, 401)
         self.assertEqual(self.c.get("/api/me").status_code, 200)
+
+    def test_reserve_priority_frozen_queue_and_close(self):
+        self.elect()
+        self.op("periods/open")
+        r = self.all_act("depart", (1, 2, 5, 6))
+        self.assertEqual([x["player_id"] for x in r["captains"]], [1, 2, 5, 6])
+        r = self.act(3, "depart")
+        self.assertEqual([x["player_id"] for x in r["captains"]], [1, 2, 3, 5])
+        self.act(4, "depart")
+        for i in [5, *range(7, 23), 6]:
+            self.act(i, "board")
+        r = self.act(4, "undepart")
+        self.assertEqual(r["queue"][0]["player_id"], 7)
+        self.assertEqual(r["counts"]["depart"], 4)
+        self.assertEqual(self.people[6].post("/api/period/close").status_code, 403)
+        r = self.act(3, "undepart")
+        self.assertEqual(len(r["queue"]), 16)
+        r = self.act(3, "depart")
+        self.assertEqual(r["queue"][-1]["player_id"], 6)
+        closed = self.all_act("close", (1, 2, 3, 5))
+        self.assertEqual(len({x["player_id"] for x in closed["roster"]}), 20)
+        self.assertEqual(self.act(4, "depart")["roster"], closed["roster"])
+        r = self.all_act("reopen", (1, 2, 3))
+        self.assertNotIn(5, [x["player_id"] for x in r["queue"]])
+        self.assertEqual([x["player_id"] for x in r["captains"]], [1, 2, 3, 4])
+
+    def test_consecutive_auto_picks_after_timeout(self):
+        self.elect()
+        with db.engine().begin() as conn:
+            conn.execute(
+                t.players.update().where(t.players.c.id == 17).values(mmr=4900)
+            )
+        v = self.start()
+        while v["pick_no"] <= 12:
+            if v["current_captain_id"] == 1:
+                self.now = v["turn_void_at_ms"] + 1
+                v = self.c.get("/api/draft").json()
+            v = self.choose(v)
+        self.assertEqual(v["order"][12:], [1] * 4)
+        self.now = v["turn_void_at_ms"]
+        self.assertEqual(self.c.get("/api/draft").json()["pick_no"], 13)
+        self.now += 1
+        v = self.c.get("/api/draft").json()
+        self.assertEqual(v["status"], "done")
+        self.assertEqual(
+            [x["player_id"] for x in v["teams"][0]["picks"]], [20, 17, 19, 18]
+        )
+        self.assertTrue(all(len(team["picks"]) == 4 for team in v["teams"]))
+        self.assertEqual(self.c.get("/api/draft").json()["version"], v["version"])
+
+    def test_multiple_missing_members(self):
+        self.elect()
+        v = self.start()
+        for _ in range(16):
+            v = self.choose(v)
+        for pid in [5, 12]:
+            self.op(
+                "periods/1/roster-change", team_id=1, out_player_id=pid, kind="less_one"
+            )
+        self.op("matches/1/result", winner_team=1, played_at=self.now)
+        played = {e["player_id"] for e in self.c.get("/api/reports/1").json()["events"]}
+        self.assertTrue({5, 12}.isdisjoint(played))

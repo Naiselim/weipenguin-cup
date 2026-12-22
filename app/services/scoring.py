@@ -23,8 +23,11 @@ TITLES = {
     "heima": ("黑马", 3),
     "xiaciyiding": ("下次一定", -3),
     "linzhentaotao": ("临阵脱逃", -7),
+    "fenyoushenme": ("分有什么用？", 7),
+    "qiguxiangdang": ("旗鼓相当的对手", 1),
 }
-BOARDS = ("captain", "pokemon")
+TRACKS = ("captain", "pokemon")
+BOARDS = ("total", *TRACKS)
 MIXED = ("laoliu", "cuofu")
 DECIDED = ("done", "forfeit")
 
@@ -104,6 +107,13 @@ def games(p):
 
 def match_events(p, relations):
     seen = set()
+    # Team strength is fixed at draft completion. Awards follow actual match members.
+    power = {i: 0 for i in range(1, 5)}
+    scores = {r["player_id"]: r["sp"] for r in p["roster"]}
+    for team, pid in enumerate(p["captains"], 1):
+        power[team] = scores[pid]
+    for pick in p["picks"]:
+        power[pick["team_id"]] += scores[pick["player_id"]]
     for m, roster, side in games(p):
 
         def award(pid, code, peer=None, match=m):
@@ -111,6 +121,8 @@ def match_events(p, relations):
             return event(p["id"], pid, code, board, match["id"], peer)
 
         winner = m["winner_team"]
+        loser = m["team_b"] if winner == m["team_a"] else m["team_a"]
+        deficit = power[loser] - power[winner]
         for pid, team in side.items():
             if pid not in seen:
                 yield award(pid, "daozhen")
@@ -119,6 +131,11 @@ def match_events(p, relations):
                 yield award(pid, "pozhen")
                 if m["stage"] == "final":
                     yield award(pid, "duoguan")
+                if pid not in p["captains"]:
+                    if deficit >= 10:
+                        yield award(pid, "fenyoushenme")
+                    elif abs(deficit) <= 5:
+                        yield award(pid, "qiguxiangdang")
         for r in relations:
             a, b = r["a"], r["b"]
             if a not in side or b not in side:
@@ -163,11 +180,29 @@ def board_of(e, captains):
     return e["board"]
 
 
-def ranks(events, board, captains):
-    counts = defaultdict(Counter)
+def participants(periods, board):
+    ids = set()
+    for period in periods:
+        if board != "pokemon":
+            ids.update(period.get("captains", ()))
+        if board != "captain":
+            ids.update(pick["player_id"] for pick in period.get("picks", ()))
+            ids.update(
+                change["in_player_id"]
+                for change in period.get("changes", ())
+                if change["in_player_id"]
+            )
+    return ids
+
+
+def ranks(events, board, captains, eligible=()):
+    counts = defaultdict(Counter, {pid: Counter() for pid in eligible})
+    tracks = defaultdict(Counter)
     for e in events:
-        if board_of(e, captains) == board:
+        track = board_of(e, captains)
+        if board == "total" or track == board:
             counts[e["player_id"]][e["code"]] += 1
+            tracks[e["player_id"]][track] += e["delta"]
     rows = []
     for pid, codes in counts.items():
         titles = [
@@ -178,7 +213,8 @@ def ranks(events, board, captains):
             {
                 "player_id": pid,
                 "titles": titles,
-                "total": sum(t["delta"] for t in titles),
+                "total": sum(tracks[pid].values()),
+                "tracks": {k: tracks[pid][k] for k in TRACKS},
                 "positive": sum(max(0, t["delta"]) for t in titles),
                 "negative_count": sum(t["count"] for t in titles if t["delta"] < 0),
                 "appearances": codes["daozhen"],
@@ -193,32 +229,32 @@ def ranks(events, board, captains):
     return rows
 
 
-def movement(before, after, captains):
+def movement(before, after, captains, prior_ids=(), current_ids=()):
     changes = []
-    for board in BOARDS:
-        prior = {r["player_id"]: r for r in ranks(before, board, captains)}
-        current = ranks(after, board, captains)
-        for r in current:
-            old = prior.get(r["player_id"], {})
-            previous = old.get("rank")
-            delta = r["total"] - old.get("total", 0)
-            if delta or previous != r["rank"]:
-                changes.append(
-                    {
-                        "player_id": r["player_id"],
-                        "board": board,
-                        "rank": r["rank"],
-                        "previous": previous,
-                        "delta": delta,
-                        "total": r["total"],
-                        "overtook": bool(
-                            previous
-                            and previous > 1
-                            and r["rank"] == 1
-                            and sum(x["rank"] == 1 for x in current) == 1
-                        ),
-                    }
-                )
+    board = "total"
+    prior = {r["player_id"]: r for r in ranks(before, board, captains, prior_ids)}
+    current = ranks(after, board, captains, current_ids)
+    for r in current:
+        old = prior.get(r["player_id"], {})
+        previous = old.get("rank")
+        delta = r["total"] - old.get("total", 0)
+        if delta or previous != r["rank"]:
+            changes.append(
+                {
+                    "player_id": r["player_id"],
+                    "board": board,
+                    "rank": r["rank"],
+                    "previous": previous,
+                    "delta": delta,
+                    "total": r["total"],
+                    "overtook": bool(
+                        previous
+                        and previous > 1
+                        and r["rank"] == 1
+                        and sum(x["rank"] == 1 for x in current) == 1
+                    ),
+                }
+            )
     return changes
 
 
@@ -244,7 +280,18 @@ def honors(periods, events, captains, final=False):
                     }
                 )
 
-    for board in BOARDS:
+    if not final:
+        best(
+            "领头鹅",
+            "total",
+            {
+                row["player_id"]: row["total"]
+                for row in ranks(
+                    events, "total", captains, participants(periods, "total")
+                )
+            },
+        )
+    for board in TRACKS:
         captain = board == "captain"
         if final:
             title = "传奇话事人" if captain else "宝可梦大师"
@@ -253,7 +300,10 @@ def honors(periods, events, captains, final=False):
         best(
             title,
             board,
-            {r["player_id"]: r["total"] for r in ranks(events, board, captains)},
+            {
+                r["player_id"]: r["total"]
+                for r in ranks(events, board, captains, participants(periods, board))
+            },
         )
         if not final:
             best(

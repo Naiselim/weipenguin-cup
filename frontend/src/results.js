@@ -32,6 +32,7 @@ function filter() {
       location.search = query;
     };
 }
+const breakdown = (row) => '话事人 ' + signed(row.tracks.captain) + '　·　宝可梦 ' + signed(row.tracks.pokemon);
 function stats(row) {
   return [
     row.nickname + ' · 第 ' + row.rank + ' 名　净分 ' + signed(row.total),
@@ -50,25 +51,25 @@ function stats(row) {
   ];
 }
 export async function standings(h) {
-  const board = query.get('board') === 'pokemon' ? 'pokemon' : 'captain';
+  const board = ['captain', 'pokemon'].includes(query.get('board')) ? query.get('board') : 'total';
   const period = query.get('period') || 'all';
   const d = await api('standings?board=' + board + '&period=' + encodeURIComponent(period));
   root.innerHTML =
     head(
-      '积分双榜',
+      boardName(board),
       d.tentative
         ? '暂定成绩 · 包含本期已录入对局，赛果更正后同步重算。'
         : '选人称号即时入账，对局称号按期确认。点开选手查看明细。',
       periodSelect(h, period),
     ) +
-    `<div class="actions">${list(['captain', 'pokemon'], (b) => link('/standings?board=' + b + '&period=' + esc(period), boardName(b), b === board))}${link('/honors', '赛季荣誉')}${link('/grudges', '恩怨板')}</div>` +
+    `<div class="actions">${list(['total', 'captain', 'pokemon'], (b) => link('/standings?board=' + b + '&period=' + esc(period), boardName(b), b === board))}${link('/honors', '赛季荣誉')}${link('/grudges', '恩怨板')}</div>` +
     (d.rows.length
       ? `<div class="sheet">${list(
           d.rows,
           (
             r,
           ) => `<details><summary><span class="rank">${r.rank}</span> ${esc(r.nickname)} ${badges(r)} <b class="score">${signed(r.total)} 分</b></summary>
- <p>${esc(stats(r).slice(1, 3).join('　·　'))}</p><div class="actions">${list(r.titles, (t) => `<span class="badge">${titleRow(t)}</span>`)}</div>
+ ${board === 'total' ? '<p>' + breakdown(r) + '</p>' : ''}<p>${esc(stats(r).slice(1, 3).join('　·　'))}</p><div class="actions">${list(r.titles, (t) => `<span class="badge">${titleRow(t)}</span>`)}</div>
  ${h.current_player?.id === r.player_id ? button('个人战绩卡', `data-card="${r.player_id}"`) : ''}</details>`,
         )}</div>`
       : empty('还没有积分记录', '选人或比赛产生称号后，成绩会显示在这里。'));
@@ -78,7 +79,7 @@ export async function standings(h) {
       (b.onclick = async () => {
         try {
           const [scores, relations, hall] = await Promise.all([
-            api('standings?official=true&board=' + board),
+            api('standings?official=true&board=total'),
             api('grudges'),
             api('honors'),
           ]);
@@ -86,6 +87,7 @@ export async function standings(h) {
           if (!player || !hall.history.length)
             return modal('个人战绩卡', '<p>本期正式结算后可生成战绩卡。</p>');
           const lines = stats(player);
+          lines.splice(1, 0, breakdown(player));
           for (const r of relations.grudges.filter((x) => [x.a, x.b].includes(player.player_id))) {
             const wins = r.records.filter((m) => m.winners.includes(player.player_id)).length;
             lines.push(
@@ -99,7 +101,7 @@ export async function standings(h) {
             );
           }
           share(
-            boardName(board) + ' · 个人战绩',
+            '总榜 · 个人战绩',
             '截至第 ' + hall.history.at(-1).period + ' 期 · 正式',
             lines,
           );
@@ -115,7 +117,7 @@ export async function grudges() {
     head(
       '恩怨板',
       '只展示双方互填的关系。混填按宿敌算，交手记录在当期结算后更新。',
-      link('/standings', '积分双榜'),
+      link('/standings', '积分总榜'),
     ) +
     list(
       ['grudges', 'bonds'],
@@ -140,7 +142,7 @@ export async function honors(h) {
       d.status === 'ended_early'
         ? '赛季提前结束。保留已确认的各期荣誉，赛季大奖空缺。'
         : '每期正式结算后更新。并列共享荣誉，标识仅用于展示。',
-      link('/standings', '积分双榜'),
+      link('/standings', '积分总榜'),
     ) +
     (d.hall.length
       ? `<section class="panel"><h2>S1 名人堂</h2>${list(d.hall, (x) => `<p>${esc(award(x))} · ${x.value}</p>`)}</section>`
@@ -154,7 +156,7 @@ export async function honors(h) {
  <div class="awards">${list(p.awards, (x) => `<div><b>${x.name}</b><small>${boardName(x.board)}</small><p>${x.names.map(esc).join('、')}</p></div>`)}</div>
  <details><summary>本期名次变化</summary>${changeList(p.changes)}</details></section>`,
         )
-      : empty('等待首期正式结算', '首期结束后，两榜第一和冠军队员将带着荣誉进入下一期。'));
+      : empty('等待首期正式结算', '首期结束后，领头鹅、两项积分第一和冠军队员将带着荣誉进入下一期。'));
   root.querySelectorAll('[data-poster]').forEach(
     (b) =>
       (b.onclick = async () => {
@@ -181,11 +183,11 @@ export async function report() {
   root.innerHTML =
     head(title + '战报', status + '成绩 · ' + esc(result), button('生成图片', 'id="share"', true)) +
     `<div class="cols"><div><h2>本局称号</h2><div class="sheet">${list(d.events, (x) => `<div>${esc(event(x))}</div>`)}</div></div>
- <div><h2>双榜变化</h2>${changeList(d.changes)}</div></div><div class="actions">${link('/bracket', '查看对阵')}${esc(next)}</div>`;
+ <div><h2>总榜变化</h2>${changeList(d.changes)}</div></div><div class="actions">${link('/bracket', '查看对阵')}${esc(next)}</div>`;
   $('#share').onclick = async () => {
     const latest = await api('reports/' + id).catch(() => null);
     if (JSON.stringify(d) !== JSON.stringify(latest))
       return modal('战报已变更', '<a href="' + path + '">刷新后重新生成</a>');
-    share(title, status, [result, ...d.events.map(event), '双榜变化', ...d.changes.map(change), next]);
+    share(title, status, [result, ...d.events.map(event), '总榜变化', ...d.changes.map(change), next]);
   };
 }

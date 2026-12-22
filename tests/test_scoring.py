@@ -105,7 +105,7 @@ class Rules(unittest.TestCase):
         )
         p["roster"][4]["sp"] += 1
         self.assertEqual(list(draft_events(p, rels))[-1]["code"], "meiyingguo")
-        self.assertEqual(len(TITLES), 20)
+        self.assertEqual(len(TITLES), 22)
 
     def test_relations_and_substitution_by_match(self):
         p = draft()
@@ -151,14 +151,30 @@ class Rules(unittest.TestCase):
         self.assertEqual(codes(2), ["daozhen", "fuzhu"])
         self.assertEqual(
             codes(5),
-            ["daozhen", "pozhen", "jizhang", "yimadangxian", "yongqi", "mashiqianti"],
+            [
+                "daozhen",
+                "pozhen",
+                "qiguxiangdang",
+                "jizhang",
+                "yimadangxian",
+                "yongqi",
+                "mashiqianti",
+            ],
         )
         self.assertEqual(
             codes(20),
-            ["daozhen", "pozhen", "jizhang", "heima", "yongqi", "xiaciyiding"],
+            [
+                "daozhen",
+                "pozhen",
+                "qiguxiangdang",
+                "jizhang",
+                "heima",
+                "yongqi",
+                "xiaciyiding",
+            ],
         )
         self.assertEqual(codes(3), ["daozhen", "pozhen", "duoguan"])
-        self.assertEqual(codes(12), ["daozhen", "pozhen", "shouren"])
+        self.assertEqual(codes(12), ["daozhen", "pozhen", "qiguxiangdang", "shouren"])
         self.assertEqual(codes(21), ["daozhen"])
         self.assertEqual(codes(4), [])
 
@@ -179,3 +195,65 @@ class Rules(unittest.TestCase):
             [r["players"] for r in awards if r["name"] == "最强宝可梦"], [[1], [2]]
         )
         self.assertNotIn("复仇者", [r["name"] for r in awards])
+
+    def test_snapshot_sp_bonus_boundaries_and_substitute(self):
+        p = draft()
+        p["matches"] = [
+            {
+                "id": 1,
+                "stage": "semi_a",
+                "team_a": 1,
+                "team_b": 2,
+                "status": "done",
+                "played_at": 100,
+                "winner_team": 1,
+            }
+        ]
+        p["changes"] = [
+            {"at": 80, "team_id": 1, "out_player_id": 12, "in_player_id": 21}
+        ]
+        for gap, expected in [
+            (10, "fenyoushenme"),
+            (9, None),
+            (6, None),
+            (5, "qiguxiangdang"),
+            (-5, "qiguxiangdang"),
+            (-10, None),
+        ]:
+            p["roster"][1]["sp"] = 50 + gap
+            bonuses = [
+                (e["player_id"], e["code"])
+                for e in match_events(p, [])
+                if e["code"] in ("qiguxiangdang", "fenyoushenme")
+            ]
+            self.assertCountEqual(
+                bonuses, [(i, expected) for i in (5, 13, 20, 21)] if expected else []
+            )
+
+    def test_total_tracks_mixed_and_shared_leader(self):
+        entries = [
+            event(1, 5, "pozhen", "pokemon"),
+            event(2, 5, "daozhen", "captain"),
+            event(2, 5, "laoliu", "mixed"),
+            event(2, 6, "duoguan", "pokemon"),
+            event(2, 6, "daozhen", "pokemon"),
+            event(2, 6, "pozhen", "pokemon"),
+        ]
+        total = ranks(entries, "total", [5])
+        self.assertEqual([r["rank"] for r in total], [1, 1])
+        self.assertEqual(total[0]["tracks"], {"captain": 6, "pokemon": 3})
+        self.assertEqual(
+            ranks(entries, "total", [])[0]["tracks"], {"captain": 1, "pokemon": 8}
+        )
+        awards = honors([{"id": 2}], entries, [5])
+        self.assertEqual(
+            [a["players"] for a in awards if a["name"] == "领头鹅"], [[5], [6]]
+        )
+        self.assertEqual(
+            [
+                a["value"]
+                for a in awards
+                if a["name"] == "当期 MVP" and a["board"] == "captain"
+            ],
+            [1],
+        )
