@@ -24,6 +24,7 @@
 - `draft_picks`：每 `pick_no` 恰好一行**最终选人**；字段 `period_id, pick_no, round_no, team_id, captain_id, actor_id(NULL=自动归队), player_id, selection_mode('manual'|'auto_timeout'), sp, started_at_ms, ended_at_ms`；**无 `outcome` 列**；`UNIQUE(period_id, pick_no)`、`UNIQUE(period_id, player_id)`。
 - `draft_events`：append-only，`seq` 递增，`kind IN ('timeout_swap','timeout_auto')`，记录 `pick_no, from_captain_id, to_captain_id, occurred_at_ms, detail`；超时换位不占 `draft_picks.pick_no`。
 - 超时让位：把当前手与后面最近的、属于别的话事人的一手交换顺位（`pick_order` swap）；若后面全是自己的手 → 剩下的手连续自动归他（`selection_mode='auto_timeout'`，池中剩余按 SP 降序、同分昵称顺序逐手写入 `draft_picks` + `draft_events`）。每人恰好 4 手。
+- 同一手连续超时：已在该手超时过的话事人不再接回该手，避免来回交换；若四位话事人都已在该手超时过，则**仅该手**按当前 owner 自动归队（`auto_timeout`, `detail.reason='all_captains_timeout'`），下一手按当前 `pick_order` 继续正常计时，不因四次连续超时自动完成整轮选人。
 - 选人称号归属 = 该手 `draft_picks.captain_id`（当期在任席位，含顶班候补）；选人完成（`start_turn(17)`）时入账；比赛阶段成员集合/到阵只读 `period_roster` + `roster_changes`。
 
 ## 4. 缺人 / 替补 / 少打（`roster_changes`）
@@ -51,6 +52,7 @@
 
 - 对局类：`p{period}:{title}:{player}:{match}`（变体如 `...:{counterpart}`）；
 - 选人类：`p{period}:{title}:{captain}:{pick_no}` / `p{period}:{title}:{captain}`；
+  - 「成对」如同一 `pick_no` 同时完成多对（如 3 人两两成对），第一对用基础 key，其余追加 `:{earlier_player_id}` 区分；
 - 一次性：`once:{season}:{title}:{player}:{counterpart}`；
 - 临阵脱逃：`s{season}:linzhentaotao:{player}`；
 - `points_ledger.event_key UNIQUE`，重复结算 `ON CONFLICT DO NOTHING`。
@@ -59,6 +61,7 @@
 
 - 统一前缀 `/api/*`；`Cache-Control: private, no-store`。
 - 错误体 `{"detail": "中文提示", "code": "..."}`；状态码 `400` 校验、`401` 未登录/未报名、`403` 无权限、`409` 状态冲突/重复（`code`：`state_conflict` / `stale_version` / `voided` / `already_settled`）。
+  - 例外（按 dev-plan 接口表）：异议申诉 / 举报说明中「非本人」或重复/状态不允许的操作返回 `409 state_conflict`（而非 403），详情提示仍为中文。
 - 写接口幂等；重复调用返回当前状态或 409，不重复生效。
 - 健康检查 `GET /api/health` → `{"ok": true}`。
 
