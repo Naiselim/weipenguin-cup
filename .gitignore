@@ -6,9 +6,6 @@ db/*.db
 db/*.db-wal
 db/*.db-shm
 .env
-.env.*
-*.env
-.ruff_cache/
 .DS_Store
 *.log
 .vercel/

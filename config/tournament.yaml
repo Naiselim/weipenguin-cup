@@ -1,6 +1,0 @@
-tournament:
-  name: 微企鹅杯
-  periods: 4
-  grace_ms: 1500
-agent:
-  display_name: 万能的大肥鱼
