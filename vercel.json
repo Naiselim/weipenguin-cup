@@ -5,7 +5,6 @@
   "outputDirectory": "frontend/dist",
   "functions": {
     "app/main.py": {
-      "runtime": "python3.12",
       "maxDuration": 60,
       "includeFiles": "{config/tournament.yaml,frontend/dist/**}"
     }
