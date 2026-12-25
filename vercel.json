@@ -1,5 +1,5 @@
 {
-  "framework": null,
+  "framework": "fastapi",
   "installCommand": "npm --prefix frontend install",
   "buildCommand": "npm --prefix frontend run build",
   "outputDirectory": "frontend/dist",
