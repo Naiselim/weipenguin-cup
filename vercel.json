@@ -10,7 +10,6 @@
     }
   },
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "/app/main" },
     { "source": "/signup", "destination": "/index.html" },
     { "source": "/login", "destination": "/index.html" },
     { "source": "/me", "destination": "/index.html" },
