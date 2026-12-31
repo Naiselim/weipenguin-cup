@@ -8,19 +8,14 @@ from __future__ import annotations
 
 import importlib
 import http
-from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import config  # noqa: F401  # 导入即校验 config/tournament.yaml 可读
-from app.config import REPO_ROOT
-
-FRONTEND_DIST = REPO_ROOT / "frontend" / "dist"
-
 ROUTER_MODULES = (
     "pages",
     "season",
@@ -167,41 +162,14 @@ async def api_not_found(path: str) -> JSONResponse:
 
 
 # ---- 前端静态资源 + SPA 回退到 index.html ----
-def _dist_file(dist: Path, rel_path: str) -> Path | None:
-    """返回 dist 内存在的文件；越界/不存在返回 None。"""
-    if not dist.is_dir():
-        return None
-    try:
-        root = dist.resolve()
-        candidate = (dist / rel_path).resolve()
-    except OSError:
-        return None
-    if candidate != root and root not in candidate.parents:
-        return None
-    if candidate.is_file():
-        return candidate
-    return None
-
-
-@app.api_route("/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
-async def spa_fallback(full_path: str):
-    dist = Path(FRONTEND_DIST)
-    if dist.is_dir():
-        if full_path:
-            target = _dist_file(dist, full_path)
-            if target is not None:
-                return FileResponse(target)
-        index = _dist_file(dist, "index.html")
-        if index is not None:
-            return FileResponse(
-                index,
-                media_type="text/html; charset=utf-8",
-                headers={"Cache-Control": "no-cache"},
-            )
-    return JSONResponse(
-        status_code=404,
-        content={"detail": "前端尚未构建（frontend/dist 不存在）", "code": "not_found"},
-    )
+# `app.frontend` 是 FastAPI 官方的前端挂载方式。Vercel 会据此把构建产物
+# 纳入函数包并正确处理 `/assets/*`，同时保留未命中页面路由的 SPA 回退。
+app.frontend(
+    "/",
+    directory="frontend/dist",
+    fallback="index.html",
+    check_dir=False,
+)
 
 
 if __name__ == "__main__":  # pragma: no cover - 本地手动启动
