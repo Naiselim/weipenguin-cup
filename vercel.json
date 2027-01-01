@@ -1,8 +1,7 @@
 {
-  "framework": null,
-  "installCommand": "npm --prefix frontend install",
+  "framework": "fastapi",
+  "installCommand": "python -m pip install -r requirements.txt && npm --prefix frontend install",
   "buildCommand": "npm --prefix frontend run build",
-  "outputDirectory": "frontend/dist",
   "functions": {
     "app/main.py": {
       "maxDuration": 60,
@@ -10,7 +9,6 @@
     }
   },
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "/app/main" },
     { "source": "/signup", "destination": "/index.html" },
     { "source": "/login", "destination": "/index.html" },
     { "source": "/me", "destination": "/index.html" },
